@@ -1,37 +1,80 @@
-name: Build Ryvenway Samples (Windows)
+cmake_minimum_required(VERSION 3.22)
 
-on:
-  push:
-    branches: [ main ]
-  pull_request:
-  workflow_dispatch:
+project(RyvenwaySamples VERSION 0.1.0 LANGUAGES C CXX)
 
-jobs:
-  build-windows:
-    runs-on: windows-latest
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-    steps:
-      - name: Recuperer le code
-        uses: actions/checkout@v4
+option(RYV_BUILD_TESTS "Tests en ligne de commande" OFF)
 
-      - name: Recuperer JUCE
-        run: git clone --depth 1 https://github.com/juce-framework/JUCE.git JUCE
+add_subdirectory(JUCE)
 
-      - name: Configurer CMake
-        run: cmake -B build -A x64 -DRYV_BUILD_TESTS=ON
+# Les sources peuvent etre dans ./Source ou directement a la racine du depot
+if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/Main.cpp")
+    set(RYV_SRC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+else()
+    set(RYV_SRC "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 
-      - name: Compiler en Release
-        run: cmake --build build --config Release --parallel
+# Le fichier de tests peut etre dans ./tests ou a la racine (facultatif)
+if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/Tests.cpp")
+    set(RYV_TESTS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/Tests.cpp")
+elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Tests.cpp")
+    set(RYV_TESTS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Tests.cpp")
+endif()
 
-      - name: Lancer les tests
-        shell: pwsh
-        run: |
-          $t = "build/RyvenwaySamplesTests_artefacts/Release/RyvenwaySamplesTests.exe"
-          if (Test-Path $t) { & $t; exit $LASTEXITCODE } else { Write-Host "Tests.cpp absent : tests ignores" }
+if (NOT EXISTS "${RYV_SRC}/Main.cpp")
+    message(FATAL_ERROR "Main.cpp introuvable : envoie les fichiers de code a la racine du depot.")
+endif()
 
-      - name: Publier l'application
-        uses: actions/upload-artifact@v4
-        with:
-          name: RyvenwaySamples-Windows
-          path: build/RyvenwaySamples_artefacts/Release/
-          if-no-files-found: error
+set(RYV_APP_SOURCES
+    ${RYV_SRC}/SampleIndex.cpp
+    ${RYV_SRC}/FreesoundClient.cpp
+    ${RYV_SRC}/PreviewPlayer.cpp
+    ${RYV_SRC}/Panels.cpp
+    ${RYV_SRC}/MainComponent.cpp
+)
+
+set(RYV_DEFINITIONS
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:RyvenwaySamples,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:RyvenwaySamples,JUCE_VERSION>"
+)
+
+set(RYV_MODULES
+    juce::juce_audio_utils
+    juce::juce_audio_formats
+    juce::juce_audio_devices
+    juce::juce_cryptography
+    juce::juce_gui_extra
+)
+
+juce_add_gui_app(RyvenwaySamples
+    PRODUCT_NAME  "Ryvenway Samples"
+    COMPANY_NAME  "Ryvenway"
+    BUNDLE_ID     com.ryvenway.samples
+)
+
+target_sources(RyvenwaySamples PRIVATE ${RYV_SRC}/Main.cpp ${RYV_APP_SOURCES})
+target_include_directories(RyvenwaySamples PRIVATE ${RYV_SRC})
+target_compile_definitions(RyvenwaySamples PRIVATE ${RYV_DEFINITIONS})
+target_link_libraries(RyvenwaySamples
+    PRIVATE ${RYV_MODULES}
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
+if (MSVC)
+    target_compile_options(RyvenwaySamples PRIVATE /utf-8)
+endif()
+
+if (RYV_BUILD_TESTS AND RYV_TESTS_FILE)
+    juce_add_console_app(RyvenwaySamplesTests PRODUCT_NAME "RyvenwaySamplesTests")
+    target_sources(RyvenwaySamplesTests PRIVATE ${RYV_TESTS_FILE} ${RYV_APP_SOURCES})
+    target_include_directories(RyvenwaySamplesTests PRIVATE ${RYV_SRC})
+    target_compile_definitions(RyvenwaySamplesTests PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(RyvenwaySamplesTests PRIVATE ${RYV_MODULES} juce::juce_recommended_config_flags)
+    if (MSVC)
+        target_compile_options(RyvenwaySamplesTests PRIVATE /utf-8)
+    endif()
+endif()
